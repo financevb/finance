@@ -343,7 +343,7 @@ function today(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth
 function addDays(n){const d=new Date();d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function daysBetween(a,b){return Math.round((new Date(a)-new Date(b))/86400000);}
 function uid(p){return (p||'id')+Math.random().toString(36).slice(2,8);}
-const APP_VERSION='v20261120b'; /* 배포 시마다 갱신 — 새 버전 안내용 */
+const APP_VERSION='v20261201a'; /* 배포 시마다 갱신 — 새 버전 안내용 */
 (function(){if(location.protocol!=='https:')return;
   async function chk(){try{
     const t=await fetch('index.html?vchk='+Date.now(),{cache:'no-store'}).then(r=>r.text());
@@ -1617,19 +1617,93 @@ function exportIbkBulk(mode){
     +'· 업로드 뒤 기업은행 화면에서 <b>건수와 합계금액</b>을 꼭 다시 확인하세요.</div>',
     '<button class="btn btn-secondary" onclick="closeModal()">취소</button><button class="btn btn-primary" onclick="_ibkWrite()">파일 내려받기</button>');
 }
-function _ibkWrite(){
+/* 은행 원본 양식(ibk_bulk_template.xls = sample_LargeQuantityTransferToAccount.xls)의 서식·시트를 그대로 두고 Sheet1 2행부터 자료만 끼워 넣음.
+   SheetJS로 다시 저장하면 서식이 사라져서 .xls(BIFF8) 기록을 직접 추가함 */
+function _ibkFill(buf,rows){
+  const cfb=XLSX.CFB.read(new Uint8Array(buf),{type:'array'});
+  const entry=XLSX.CFB.find(cfb,'Workbook');if(!entry)throw new Error('양식 형식이 달라요');
+  const src=Uint8Array.from(entry.content),sv=new DataView(src.buffer);
+  const recs=[];for(let p=0;p+4<=src.length;){const t=sv.getUint16(p,true),n=sv.getUint16(p+2,true);recs.push({t:t,d:src.slice(p+4,p+4+n),old:p});p+=4+n;}
+  const dv=d=>new DataView(d.buffer,d.byteOffset,d.byteLength);
+  const make=(t,len)=>{const d=new Uint8Array(len);return {t:t,d:d,v:new DataView(d.buffer)};};
+  const bofs=recs.map((r,i)=>r.t===0x809?i:-1).filter(i=>i>=0); /* 0: 전체 설정, 1: Sheet1 */
+  const first=bofs[1],last=bofs[2]||recs.length;
+  const sheet=recs.slice(first,last);
+  const headRow=sheet.find(r=>r.t===0x208),headCells=sheet.filter(r=>r.t===0xfd),dbcell=sheet.find(r=>r.t===0xd7);
+  const sstAt=recs.findIndex(r=>r.t===0xfc),ext=recs.find(r=>r.t===0xff);
+  if(!headRow||!headCells.length||!dbcell||sstAt<0||!ext||recs[sstAt+1].t===0x3c)throw new Error('양식 형식이 달라요');
+  /* 1) 글자 목록(SST)에 새 글자 추가 — 길면 CONTINUE 기록으로 나눔 */
+  const sst=recs[sstAt],total=dv(sst.d).getUint32(0,true),uniq=dv(sst.d).getUint32(4,true);
+  const strs=[],idx=new Map();
+  const sid=s=>{if(!idx.has(s)){idx.set(s,uniq+strs.length);strs.push(s);}return idx.get(s);};
+  let added=0;
+  /* 2) Sheet1 셀 만들기 — A·B·F는 글자 서식(0x40), C·D·E는 일반 서식(0x0F), 금액은 숫자 */
+  const cellRows=rows.map((row,i)=>row.map((v,c)=>{
+    const xf=(c===0||c===1||c===5)?0x40:0x0f;let r;
+    if(typeof v==='number'){r=make(0x203,14);r.v.setFloat64(6,v,true);}
+    else if(v===''){r=make(0x201,6);}
+    else{r=make(0xfd,10);r.v.setUint32(6,sid(String(v)),true);added++;}
+    r.v.setUint16(0,i+1,true);r.v.setUint16(2,c,true);r.v.setUint16(4,xf,true);return r;}));
+  const parts=[Array.from(sst.d)],places=[];
+  strs.forEach(s=>{const b=[s.length&255,s.length>>8,1];for(let i=0;i<s.length;i++){const k=s.charCodeAt(i);b.push(k&255,k>>8);}
+    if(parts[parts.length-1].length+b.length>8224)parts.push([]);
+    const cur=parts[parts.length-1];places.push({part:parts.length-1,off:cur.length+4});cur.push.apply(cur,b);});
+  const sstRecs=parts.map((b,i)=>({t:i?0x3c:0xfc,d:Uint8Array.from(b),old:i?undefined:sst.old}));
+  const h0=dv(sstRecs[0].d);h0.setUint32(0,total+added,true);h0.setUint32(4,uniq+strs.length,true);
+  /* 3) 글자 위치표(EXTSST) 새로 만들기 — 위치는 아래에서 채움 */
+  const per=dv(ext.d).getUint16(0,true),count=uniq+strs.length,oldN=Math.ceil(uniq/per);
+  const extNew=make(0xff,2+8*Math.ceil(count/per));extNew.v.setUint16(0,per,true);extNew.old=ext.old;
+  /* 4) 행 묶음(32행씩): ROW들 → 셀들 → DBCELL */
+  const allRows=[[headRow,headCells]].concat(cellRows.map((cells,i)=>{const r={t:0x208,d:headRow.d.slice()};dv(r.d).setUint16(0,i+1,true);return [r,cells];}));
+  const body=[],dbcells=[],size=r=>r.d.length+4;
+  for(let i=0;i<allRows.length;i+=32){
+    const blk=allRows.slice(i,i+32),rr=blk.map(x=>x[0]);
+    const db=make(0xd7,4+2*blk.length);
+    const rowBytes=rr.reduce((s,r)=>s+size(r),0),firstRow=size(rr[0]);
+    let cellBytes=0,prev=0;
+    blk.forEach((x,k)=>{const at=rowBytes+cellBytes;db.v.setUint16(4+2*k,at-(k?prev:firstRow),true);prev=at;cellBytes+=x[1].reduce((s,r)=>s+size(r),0);});
+    db.v.setUint32(0,rowBytes+cellBytes,true);
+    body.push.apply(body,rr);blk.forEach(x=>body.push.apply(body,x[1]));body.push(db);dbcells.push(db);
+  }
+  const from=sheet.indexOf(headRow),to=sheet.indexOf(dbcell);
+  const newSheet=sheet.slice(0,from).concat(body,sheet.slice(to+1));
+  const dim=newSheet.find(r=>r.t===0x200);dv(dim.d).setUint32(4,allRows.length,true);
+  const index=newSheet.find(r=>r.t===0x20b),idxNew=make(0x20b,16+4*dbcells.length);
+  idxNew.d.set(index.d.subarray(0,16));idxNew.v.setUint32(8,allRows.length,true);idxNew.old=index.old;
+  newSheet[newSheet.indexOf(index)]=idxNew;
+  const mid=recs.slice(sstAt+1,first).map(r=>r===ext?extNew:r);
+  const out=recs.slice(0,sstAt).concat(sstRecs,mid,newSheet,recs.slice(last));
+  /* 5) 위치가 밀린 만큼 시트 시작점·색인 주소를 다시 계산 */
+  let pos=0;const moved=new Map();out.forEach(r=>{r.pos=pos;if(r.old!==undefined)moved.set(r.old,r.pos);pos+=size(r);});
+  const shift=(d,o)=>{const v=dv(d),n=moved.get(v.getUint32(o,true));if(n===undefined)throw new Error('양식 주소 계산 실패');v.setUint32(o,n,true);};
+  out.forEach(r=>{
+    if(r.t===0x85)shift(r.d,0);
+    if(r.t===0x20b){
+      shift(r.d,12);
+      if(r===idxNew)dbcells.forEach((db,k)=>idxNew.v.setUint32(16+4*k,db.pos,true));
+      else for(let o=16;o+4<=r.d.length;o+=4)shift(r.d,o);
+    }
+  });
+  for(let k=0;k*per<count;k++){
+    let part=0,off;
+    if(k<oldN)off=dv(ext.d).getUint16(6+8*k,true);else{const p=places[k*per-uniq];part=p.part;off=p.off;}
+    extNew.v.setUint32(2+8*k,sstRecs[part].pos+off,true);extNew.v.setUint16(6+8*k,off,true);
+  }
+  const bytes=new Uint8Array(pos),bv=new DataView(bytes.buffer);
+  out.forEach(r=>{bv.setUint16(r.pos,r.t,true);bv.setUint16(r.pos+2,r.d.length,true);bytes.set(r.d,r.pos+4);});
+  entry.content=bytes;entry.size=bytes.length;
+  return Uint8Array.from(XLSX.CFB.write(cfb,{type:'array'}));
+}
+function _ibkRow(r){return [normBank(r.bank),String(r.account||''),Math.round(Number(r.amount)),String(r.payee||'').slice(0,10),IBK_MYPRINT,''];}
+async function _ibkWrite(){
   const list=_IBK;if(!list||!list.length)return;
-  loadXLSX().then(function(){
-    const head=['입금은행','입금계좌번호','이체금액','내통장인쇄내용','받는분통장인쇄내용','CMS코드'];
-    const data=list.map(r=>[normBank(r.bank),String(r.account||''),won(r.amount),String(r.payee||'').slice(0,10),IBK_MYPRINT,'']);
-    const ws=XLSX.utils.aoa_to_sheet([head].concat(data));
-    ws['!cols']=[{wch:11},{wch:22},{wch:14},{wch:16},{wch:16},{wch:9}];
-    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Sheet1');
-    const fn='대량이체_'+today()+'_'+list.length+'건';
-    try{XLSX.writeFile(wb,fn+'.xls',{bookType:'biff8'});}
-    catch(e){XLSX.writeFile(wb,fn+'.xlsx');}
+  try{
+    await loadXLSX();
+    const res=await fetch('ibk_bulk_template.xls?v='+APP_VERSION);if(!res.ok)throw new Error('양식 파일을 못 불러왔어요');
+    const out=_ibkFill(await res.arrayBuffer(),list.map(_ibkRow));
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/vnd.ms-excel'}));a.download='대량이체_'+today()+'_'+list.length+'건.xls';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
     closeModal();toast(list.length+'건 대량이체 파일을 내려받았어요 · 합계 '+won(list.reduce((s,r)=>s+r.amount,0))+'원','ok');
-  }).catch(()=>toast('엑셀 로드 실패','err'));
+  }catch(e){toast('파일 만들기 실패: '+((e&&e.message)||'다시 시도해 주세요'),'err');}
 }
 function exportPayoutRows(ss,fname){loadXLSX().then(function(){const head=['입금은행','입금계좌번호','예금주','이체금액','통화','적요(통장표시)','분류','이체희망일'];const data=ss.map(r=>[r.bank,r.account,r.payee,r.amount,r.unit,purposeText(r).slice(0,7),r.category,dueOf(r)]);const ws=XLSX.utils.aoa_to_sheet([head].concat(data));ws['!cols']=[{wch:10},{wch:20},{wch:18},{wch:13},{wch:7},{wch:14},{wch:12},{wch:12}];const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'이체요청');XLSX.writeFile(wb,fname);toast(ss.length+'건 엑셀 다운로드.','ok');}).catch(()=>toast('엑셀 로드 실패','err'));}
 function exportPayout(){const ss=DB.payout.filter(r=>_sel.has(r.id));if(!ss.length){toast('항목을 선택하세요.','err');return;}exportPayoutRows(ss,'이체요청_선택_'+today()+'.xlsx');}
