@@ -1496,6 +1496,18 @@ async function notifyPaid(id){
     fetch(NOTIFY_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:JSON.stringify({secret:NOTIFY_SECRET,to,name:r.requester||'',payee:r.payee||'',amount:won(r.amount)+(r.unit==='원'?'원':' '+r.unit),date:today(),purpose:purposeText(r)||''})}).catch(()=>{});
   }catch(e){}
 }
+/* 세금계산서 발행완료 메일 — 작성자(요청자)에게. 같은 웹훅에 type:'invoice'로 보냄 */
+function notifyIssued(id){
+  const key='inv'+id;if(_notifying.has(key))return;
+  _notifying.add(key);setTimeout(()=>_notifying.delete(key),60000);
+  try{
+    if(!NOTIFY_URL||!IS_SUPA)return;
+    const r=DB.invoice.find(x=>x.id===id);if(!r||r.status!=='issued')return;
+    const to=String(r.requesterEmail||'').trim().toLowerCase();
+    if(!/^[a-z0-9._%+-]+@villagebaby\.kr$/.test(to)||to==='cy.j@villagebaby.kr')return;
+    fetch(NOTIFY_URL,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:JSON.stringify({type:'invoice',secret:NOTIFY_SECRET,to,name:r.requester||'',company:r.company||'',item:r.itemName||'',amount:won(r.total)+'원',writeDate:r.writeDate||'',date:r.issuedAt||today()})}).catch(()=>{});
+  }catch(e){}
+}
 function _paidStamp(id){
   notifyPaid(id);
   const body='🕒 지급완료 처리 · '+fmtTs(new Date().toISOString())+' · '+ME().name;
@@ -2544,7 +2556,7 @@ async function _decideInvoice(id,status){
     console.error('[decideInvoice]',id,status,r1&&r1.error,r2&&r2.error,cur);
     return;
   }
-  await loadData();fin();
+  await loadData();if(status==='issued')notifyIssued(id);fin();
 }
 /* 반려·발행완료 → 발행대기 되돌리기 (서버 RPC가 없어 직접 수정, 실패 시 안내) */
 /* 반려·발행완료 → 발행대기 되돌리기 (서버 RPC가 없어 직접 수정, 반영 여부 확인) */
@@ -2868,7 +2880,7 @@ function batchDepositRun(){
   _BD=null;saveDeposits();_sel=new Set();closeModal();render();
   toast(n+'건 입금확인 표시했어요. ('+fmtD(d)+')','ok');
 }
-function batchInvoice(status){const ss=DB.invoice.filter(r=>_sel.has(r.id)&&r.status==='requested');if(!ss.length){toast('선택한 항목 중 발행대기 건이 없어요.','err');return;}if(IS_SUPA){Promise.all(ss.map(r=>sb.rpc('fin_decide_invoice',{p_id:r.id,p_status:status,p_reason:''}))).then(()=>loadData()).then(()=>{_sel=new Set();render();toast(ss.length+'건 처리.','ok');}).catch(()=>toast('일부 처리 실패','err'));}else{ss.forEach(r=>{r.status='issued';});_sel=new Set();render();toast(ss.length+'건 처리.','ok');}}
+function batchInvoice(status){const ss=DB.invoice.filter(r=>_sel.has(r.id)&&r.status==='requested');if(!ss.length){toast('선택한 항목 중 발행대기 건이 없어요.','err');return;}if(IS_SUPA){Promise.all(ss.map(r=>sb.rpc('fin_decide_invoice',{p_id:r.id,p_status:status,p_reason:''}))).then(()=>loadData()).then(()=>{if(status==='issued')ss.forEach(r=>notifyIssued(r.id));_sel=new Set();render();toast(ss.length+'건 처리.','ok');}).catch(()=>toast('일부 처리 실패','err'));}else{ss.forEach(r=>{r.status='issued';});_sel=new Set();render();toast(ss.length+'건 처리.','ok');}}
 function exportInvoiceRows(ss,fname){loadXLSX().then(function(){const head=['요청일','요청자','소속팀','사업자등록번호(공급받는자)','상호','이메일(공급받는자)','계산서작성일','품목명','유형','공급가액','부가세액','세금계산서합계','실제입금액','내용','계산서발급일','상태','입금확인'];const data=ss.map(r=>{const dd=depData(r.id);return [r.applied,r.requester,normalizeTeam(r.team)||'',r.bizNo,r.company,r.email,r.writeDate,r.itemName,r.saleType,r.supply,r.tax,r.total,dd.amt||'',dd.note||'',r.issuedAt||'',(ISTATUS[r.status]||['?'])[0],dd.d||''];});const ws=XLSX.utils.aoa_to_sheet([head].concat(data));ws['!cols']=[{wch:11},{wch:8},{wch:9},{wch:16},{wch:20},{wch:24},{wch:11},{wch:26},{wch:6},{wch:12},{wch:11},{wch:13},{wch:12},{wch:26},{wch:11},{wch:9},{wch:11}];const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'세금계산서');XLSX.writeFile(wb,fname);toast(ss.length+'건 엑셀 다운로드.','ok');}).catch(()=>toast('엑셀 로드 실패','err'));}
 function exportInvoice(){const ss=DB.invoice.filter(r=>_sel.has(r.id));if(!ss.length){toast('항목을 선택하세요.','err');return;}openHometaxExport(ss);}
 function exportInvoiceList(){const ss=applySort(visible(DB.invoice,'invoice'),'invoice');if(!ss.length){toast('내보낼 항목이 없어요.','err');return;}exportInvoiceRows(ss,'세금계산서_관리용_'+today()+'.xlsx');}
