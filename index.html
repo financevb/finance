@@ -658,7 +658,7 @@ function renderProof(){
     h+=`<td class="rzc"><div class="t-name">${escH(r.payee)}</div><div class="t-sub">${escH(purposeText(r)||'-')}</div></td>`;
     h+=`<td class="mhide"><span class="tag tag-gray">${escH(r.proofType)}</span></td>`;
     h+=`<td class="mhide t-sub nmcell">${r.requester?nameWrap(r.requester):'-'}</td>`;
-    h+=`<td class="t-sub num" style="white-space:nowrap">${escH(fmtD(r.proofDate)||'-')}</td>`;
+    h+=`<td class="t-sub num" style="white-space:nowrap">${escH(fmtD(r.proofDate)||'-')}${proofDates(r).length>1?' <span class="tag tag-warn" title="'+proofDates(r).map(fmtD).join(', ')+'">외 '+(proofDates(r).length-1)+'장</span>':''}</td>`;
     h+=`<td style="white-space:nowrap">${ov?`<span class="flag warn" title="익월 10일 초과">⛔ 경과</span> <span class="t-sub num">${dls}</span>`:`<span class="t-sub num">~${fmtD(dls)}</span>`}</td>`;
     h+=`<td style="text-align:right"><span class="amt">${won(r.amount)}</span>${r.unit!=='원'?' <span class="t-sub">'+r.unit+'</span>':''}</td>`;
     h+=`<td><span class="badge ${st[1]}">${st[0]}</span></td>`;
@@ -1165,6 +1165,29 @@ function saveNoProof(idStr){
     else{ids.forEach(i=>{const r=DB.payout.find(x=>x.id===i);if(r){r.proofType='none';r.proofReason=reason;r.proofStatus='';r.proofReceivedAt='';}});closeModal();_sel=new Set();render();}
     toast(ids.length+'건을 증빙 없음으로 바꿨어요. (사유: '+reason+')','ok');});
 }
+/* 여러 달 증빙을 합산해 한 번에 이체한 건 — 증빙 작성일자를 여러 개(최대 6) 저장. 첫 번째=기본 작성일자(proof_date), 나머지=서버 메모(pd) */
+function proofDates(r){const a=[r.proofDate].concat((r._ex&&r._ex.pd)||[]).filter(Boolean);return a.filter((d,i)=>a.indexOf(d)===i).sort();}
+function openProofDates(id){
+  const r=DB.payout.find(x=>x.id===id);if(!r)return;
+  const ds=proofDates(r);while(ds.length<3)ds.push('');
+  let rows='';for(let i=0;i<6;i++)rows+='<div class="form-row"><label>세금계산서 '+(i+1)+' 작성일자</label><input class="input" type="date" id="pd_'+i+'" value="'+escH(ds[i]||'')+'"></div>';
+  modal('📅 합산 이체 · 증빙 날짜','','<div class="t-sub" style="margin-bottom:10px">'+escH(r.payee)+' · '+won(r.amount)+escH(r.unit)+'<br>8~10월분처럼 여러 장의 세금계산서를 한 번에 이체했다면 각 계산서의 작성일자를 모두 골라 주세요. 비워 두면 무시돼요.</div>'+rows,
+  '<button class="btn btn-secondary" onclick="closeModal()">취소</button><button class="btn btn-primary" onclick="saveProofDates(\''+id+'\')">저장</button>');
+}
+function saveProofDates(id){
+  const ds=[0,1,2,3,4,5].map(i=>val('pd_'+i)).filter(Boolean);const u=ds.filter((d,i)=>ds.indexOf(d)===i).sort();
+  if(!u.length){toast('날짜를 하나 이상 골라 주세요.','err');return;}
+  return _guard('pd'+id,'저장 중…',async()=>{
+    try{
+      if(IS_SUPA){
+        const {data,error}=await sb.from('fin_payouts').update({proof_date:u[0]}).eq('id',id).select('id');
+        if(error||!data||!data.length)throw new Error(error?error.message:'권한 없음');
+        await _payExWrite(id,j=>{j.pd=u.slice(1);});await loadData();
+      }else{const r=DB.payout.find(x=>x.id===id);if(r){r.proofDate=u[0];r._ex=Object.assign({},r._ex,{pd:u.slice(1)});}}
+    }catch(e){toast('저장 실패 — '+(e.message||e),'err');return;}
+    closeModal();render();viewPayout(id);toast('증빙 날짜 '+u.length+'개를 저장했어요.','ok');
+  });
+}
 async function setProofKind(id,kind){
   if(!kind)return;
   if(IS_SUPA){const {data,error}=await sb.from('fin_payouts').update({proof_type:kind,proof_none_reason:null}).eq('id',id).select('id');if(error||!data||!data.length){toast('저장 실패 — '+(error?error.message:'권한 없음'),'err');return;}await loadData();}
@@ -1481,8 +1504,8 @@ function proofDetailHtml(r){
     const ov=proofOverdue(r);
     const stxt=r.proofStatus==='수취완료'?`<span class="badge badge-paid">수취완료${r.proofReceivedAt?' · '+escH(fmtD(r.proofReceivedAt)):''}</span>`:`<span class="badge ${ov?'badge-rejected':'badge-pending'}">받을 예정${ov?' · ⛔ 발행기한 경과':''}</span>`;
     const dl=proofDeadline(r.proofDate);const dls=dl?dl.getFullYear()+'-'+String(dl.getMonth()+1).padStart(2,'0')+'-'+String(dl.getDate()).padStart(2,'0'):'-';
-    body=`<div class="dl"><dt>증빙 유형</dt><dd>${escH(PROOF_LABEL[r.proofType]||r.proofType)}</dd><dt>작성일자</dt><dd class="num">${escH(fmtD(r.proofDate)||'-')}</dd><dt>발행기한</dt><dd class="num">~${fmtD(dls)} <span class="t-sub">(익월 10일)</span></dd><dt>발행상태</dt><dd>${stxt}</dd></div>`;
-    if(canApprove())body+=`<div style="margin-top:9px">${r.proofStatus==='수취완료'?`<button class="btn btn-sm btn-line" onclick="markProof('${r.id}',false)">받을예정으로 되돌리기</button>`:`<button class="btn btn-sm btn-primary" onclick="markProof('${r.id}',true)">${I.check}<span>증빙 수취완료</span></button>`}</div>`;
+    body=`<div class="dl"><dt>증빙 유형</dt><dd>${escH(PROOF_LABEL[r.proofType]||r.proofType)}</dd><dt>작성일자</dt><dd class="num">${proofDates(r).map(d=>escH(fmtD(d))).join(', ')||'-'}${proofDates(r).length>1?' <span class="t-sub">(합산 이체 '+proofDates(r).length+'장)</span>':''}</dd><dt>발행기한</dt><dd class="num">~${fmtD(dls)} <span class="t-sub">(익월 10일)</span></dd><dt>발행상태</dt><dd>${stxt}</dd></div>`;
+    if(canApprove())body+=`<div style="margin-top:9px"><button class="btn btn-sm btn-secondary" onclick="closeModal();openProofDates('${r.id}')">📅 합산 이체 · 증빙 날짜 여러 개</button> ${r.proofStatus==='수취완료'?`<button class="btn btn-sm btn-line" onclick="markProof('${r.id}',false)">받을예정으로 되돌리기</button>`:`<button class="btn btn-sm btn-primary" onclick="markProof('${r.id}',true)">${I.check}<span>증빙 수취완료</span></button>`}</div>`;
   }else if(r.proofType==='none'){
     body=`<div class="dl"><dt>증빙 유형</dt><dd>증빙 없음</dd><dt>사유</dt><dd>${escH(r.proofReason||'-')}</dd></div>`;
   }else{
