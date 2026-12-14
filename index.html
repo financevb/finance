@@ -681,11 +681,11 @@ function pagerHtml(total){
 let _sort={payout:{k:'date',dir:-1},invoice:{k:'writeDate',dir:-1},vendors:{k:'cnt',dir:-1},expense:{k:'date',dir:-1},cardreport:{k:'date',dir:-1}};
 const SORTS={payout:[['date','이체요청일'],['due','이체희망일'],['name','거래처명'],['amount','금액'],['team','팀'],['status','상태'],['paid','지급일']],invoice:[['date','요청일'],['name','공급받는자'],['item','품목'],['writeDate','작성일'],['amount','합계'],['status','상태']],expense:[['date','사용일'],['name','사용처'],['amount','금액'],['team','팀'],['status','상태']],cardreport:[['date','사용일'],['name','사용처'],['amount','금액'],['holder','명의자'],['status','상태']]};
 const isExpPage=k=>(k==='expense'||k==='cardreport');
-let FILTER={teams:new Set(),requesters:new Set(),statuses:new Set(),anomaly:false,big:false,b24:false,noproof:false};
+let FILTER={teams:new Set(),requesters:new Set(),statuses:new Set(),anomaly:false,big:false,b24:false,noproof:false,nopf:false};
 let PERIOD='month',PFROM='',PTO=''; // month | ytd | all | custom (기본=이번달)
 let PYM=''; // 선택한 연-월 (YYYY-MM) — 비어있으면 이번달
 let PYR=''; // 년도 탭에서 선택한 연도 (YYYY) — 비어있으면 올해
-function clearFilter(){FILTER={teams:new Set(),requesters:new Set(),statuses:new Set(),anomaly:false,big:false,dep:'',b24:false,noproof:false};_q='';_page=1;}
+function clearFilter(){FILTER={teams:new Set(),requesters:new Set(),statuses:new Set(),anomaly:false,big:false,dep:'',b24:false,noproof:false,nopf:false};_q='';_page=1;}
 /* 컬럼 너비 조절(거래처/예금주 등 첫 열) — 드래그로 조절, localStorage 저장 */
 let COLW=(function(){try{return JSON.parse(localStorage.getItem('fin_colw')||'{}')}catch(e){return {}}})();
 function colwVar(key){return (COLW[key]||300)+'px';}
@@ -712,6 +712,7 @@ function visible(arr,kind){
   if(FILTER.dep&&kind==='invoice')list=list.filter(r=>FILTER.dep==='yes'?!!depositOf(r.id):(!depositOf(r.id)&&!_invOffset(r)));
   if(FILTER.b24&&kind==='payout')list=list.filter(r=>r.proofStatus===PROOF_BULK24);
   if(FILTER.noproof&&kind==='payout')list=list.filter(isProofPending);
+  if(FILTER.nopf&&kind==='payout')list=list.filter(isNoProof);
   if(FILTER.big&&kind==='payout')list=list.filter(r=>isBig(r));
   if(FILTER.anomaly&&kind==='payout')list=list.filter(r=>r.status==='requested'&&scanPayout(r).length);
   if(_q){const q=_q.toLowerCase();list=list.filter(r=>JSON.stringify(r).toLowerCase().includes(q));}
@@ -721,9 +722,9 @@ function tf(dim,v){const s=FILTER[dim];s.has(v)?s.delete(v):s.add(v);render();}
 function filterBar(kind){
   const sm=kind==='payout'?PSTATUS:(kind==='invoice'?ISTATUS:ESTATUS);
   const stats=Object.keys(sm);
-  const cnt=FILTER.teams.size+FILTER.statuses.size+(FILTER.anomaly?1:0)+(FILTER.big?1:0)+(FILTER.dep?1:0)+(FILTER.b24?1:0)+(FILTER.noproof?1:0);
+  const cnt=FILTER.teams.size+FILTER.statuses.size+(FILTER.anomaly?1:0)+(FILTER.big?1:0)+(FILTER.dep?1:0)+(FILTER.b24?1:0)+(FILTER.noproof?1:0)+(FILTER.nopf?1:0);
   let h=`<div class="period-bar">${periodSel()}</div>`;
-  const _np=kind==='payout'?proofPendingCount():0;
+  const _np=kind==='payout'?proofPendingCount():0,_nf=kind==='payout'?noProofCount():{all:0,open:0};
   h+=`<div class="filters"><div class="filtwrap"><button class="btn btn-sm ${cnt?'btn-line':'btn-secondary'}" onclick="event.stopPropagation();_filterOpen=!_filterOpen;render()">${I.filter}<span>필터${cnt?' · '+cnt:''}</span></button>`;
   if(_filterOpen){
     h+='<div class="filterpop">';
@@ -735,7 +736,7 @@ function filterBar(kind){
     h+='</div>';
   }
   h+=`</div>`;
-  if(kind==='payout')h+=`<button class="btn btn-sm ${FILTER.noproof?'btn-primary':'btn-secondary'}" title="증빙(세금계산서·현금영수증·계산서·명세서 등)을 아직 확인하지 않은 건만 모아 봐요" onclick="FILTER.noproof=!FILTER.noproof;_page=1;render()">🧾 증빙 미확인 ${_np}건</button>`;
+  if(kind==='payout')h+=`<button class="btn btn-sm ${FILTER.noproof?'btn-primary':'btn-secondary'}" title="증빙(세금계산서·현금영수증·계산서·명세서 등)을 아직 확인하지 않은 건만 모아 봐요" onclick="FILTER.noproof=!FILTER.noproof;_page=1;render()">🧾 증빙 미확인 ${_np}건</button><button class="btn btn-sm ${FILTER.nopf?'btn-primary':'btn-secondary'}" title="증빙(세금계산서 등) 없이 이체한 건만 모아서 점검해요. 점검하면 목록에서 '점검됨'으로 표시돼요." onclick="FILTER.nopf=!FILTER.nopf;_page=1;render()">📭 증빙 없이 이체 ${_nf.all}건 · 미점검 ${_nf.open}</button>`;
   h+=`<div class="sortctl"><span class="sl">정렬</span><select onchange="_sort['${kind}'].k=this.value;render()">${SORTS[kind].map(o=>`<option value="${o[0]}" ${_sort[kind].k===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select><button class="btn btn-sm btn-secondary" title="정렬 방향 전환" onclick="_sort['${kind}'].dir*=-1;render()">${_sort[kind].dir<0?'▼':'▲'}</button></div>`;
   h+=`<div class="search">${I.search}<input placeholder="${isExpPage(kind)?'검색(사용처·금액·목적)':'검색(거래처·금액·적요)'}" value="${escH(_q)}" oninput="onSearchInput(this)" oncompositionstart="onSearchCompStart()" oncompositionend="onSearchCompEnd(this)"></div></div>`;
   if(_filterOpen)h+=`<div class="filt-backdrop" onclick="_filterOpen=false;render()"></div>`;
@@ -1104,7 +1105,11 @@ function renderDashboard(){
 function dueOf(r){const m=(r.purpose||'').match(/^\[희망 (\d{4}-\d{2}-\d{2})\]/);return m?m[1]:'';}
 function purposeText(r){return (r.purpose||'').replace(/^\[희망 \d{4}-\d{2}-\d{2}\]\s*/,'');}
 /* 증빙 미확인 = 증빙확인 대상(3.3%·환불·취소 제외)인데 아직 확인됨(수취완료)이 아니고, 확인 불가로 일괄 분류(입금처리 2024)한 것도 아닌 건 */
-function isProofPending(r){return !!(r&&r.category!=='유류비'&&proofCheckable(r)&&r.proofStatus!=='수취완료'&&r.proofStatus!==PROOF_BULK24);}
+function isProofPending(r){return !!(r&&r.category!=='유류비'&&proofCheckable(r)&&!isNoProof(r)&&r.proofStatus!=='수취완료'&&r.proofStatus!==PROOF_BULK24);}
+/* 증빙 없이 이체한 건(지급완료) = 증빙 유형이 '증빙 없음'이거나, 유형이 비어 있고 증빙 링크도 없는 건 (3.3%·환불·취소·유류비·입금처리(2024) 제외) */
+function isNoProof(r){return !!(r&&r.status==='paid'&&r.category!=='유류비'&&proofCheckable(r)&&r.proofStatus!==PROOF_BULK24&&(r.proofType==='none'||(!r.proofType&&!r.evidence&&!r.proofUrl)));}
+function noProofCount(){let l=visible(DB.payout,'payout').filter(isNoProof);if(PERIOD!=='all')l=l.filter(r=>inPeriod(dueOf(r)||r.applied));return {all:l.length,open:l.filter(r=>r.proofStatus!=='수취완료').length};}
+async function noProofCheck(id,on){return _guard('np'+id,'처리 중…',async()=>{const r=DB.payout.find(x=>x.id===id);if(!r)return;if(IS_SUPA){const {data,error}=await sb.from('fin_payouts').update(on?{proof_status:'수취완료',proof_received_at:today()}:{proof_status:'',proof_received_at:null}).eq('id',id).select('id');await loadData();render();if(error||!data||!data.length){toast('저장에 실패했어요'+(error?' — '+error.message:''),'err');return;}}else{r.proofStatus=on?'수취완료':'';r.proofReceivedAt=on?today():'';render();}toast(on?'증빙 없이 이체한 건으로 점검했어요.':'미점검으로 되돌렸어요.','ok');});}
 function proofPendingCount(){let l=visible(DB.payout,'payout').filter(isProofPending);if(PERIOD!=='all')l=l.filter(r=>inPeriod(dueOf(r)||r.applied));return l.length;}
 function renderPayout(){
   const c=document.getElementById('content');
@@ -1143,6 +1148,7 @@ function renderPayout(){
     /* 증빙확인 — 매입 계산서가 실제 발행됐는지 건별 체크 (적격증빙 대상만) */
     let _pv;
     if(r.proofStatus===PROOF_BULK24)_pv=`<span class="tag tag-gray" title="작성일 기록이 없어 증빙 확인 불가 — 일괄 분류">${PROOF_BULK24}</span>`;
+    else if(isNoProof(r)){const _rs=escH(r.proofReason||'사유 미기재');_pv=`<span class="tag tag-warn" title="${_rs}">증빙 없음</span> `+(r.proofStatus==='수취완료'?(canApprove()?`<button class="depbtn depon" onclick="event.stopPropagation();noProofCheck('${r.id}',false)" title="클릭하면 미점검으로 되돌려요">✔ 점검됨${r.proofReceivedAt?' '+fmtD(r.proofReceivedAt):''}</button>`:'<span class="badge badge-deposit">✔ 점검됨</span>'):(canApprove()?`<button class="depbtn" onclick="event.stopPropagation();noProofCheck('${r.id}',true)" title="증빙 없이 이체된 건을 확인했으면 클릭">☐ 점검</button>`:'<span class="t-sub">미점검</span>'));}
     else if(r.proofStatus!=='수취완료'&&!PROOF_ADEQ.has(r.proofType)&&!proofCheckable(r))_pv='<span class="t-sub">–</span>';
     else if(r.proofStatus==='수취완료')_pv=canApprove()?`<button class="depbtn depon" onclick="event.stopPropagation();markProof('${r.id}',false)" title="클릭하면 미확인으로 되돌려요">✔ 확인됨${r.proofReceivedAt?' '+fmtD(r.proofReceivedAt):''}</button>`:`<span class="badge badge-deposit">✔ 확인됨</span>`;
     else _pv=canApprove()?`<button class="depbtn" onclick="event.stopPropagation();markProof('${r.id}',true)" title="계산서 발행 확인했으면 클릭">☐ 미확인</button>`:'<span class="t-sub">미확인</span>';
