@@ -1110,7 +1110,7 @@ function isProofPending(r){return !!(r&&r.category!=='유류비'&&proofCheckable
 function isNoProof(r){return !!(r&&r.status==='paid'&&r.category!=='유류비'&&proofCheckable(r)&&r.proofStatus!==PROOF_BULK24&&(r.proofType==='none'||(!r.proofType&&!r.evidence&&!r.proofUrl)));}
 function noProofCount(){let l=visible(DB.payout,'payout').filter(isNoProof);if(PERIOD!=='all')l=l.filter(r=>inPeriod(dueOf(r)||r.applied));return {all:l.length,open:l.filter(r=>r.proofStatus!=='수취완료').length};}
 /* ===== 증빙 재요청 — 작성자(요청자)에게 메일로 다시 요청 (같은 웹훅, type:'proof_request') ===== */
-const PROOF_REQ_TEXT='증빙(세금계산서·현금영수증·계산서·거래명세서 등)이 아직 확인되지 않았어요.\n발행·수취하시면 재무팀에 알려주세요. 증빙이 원래 없는 건이면 그 사유를 회신해 주세요.';
+const PROOF_REQ_TEXT='증빙자료(세금계산서, 영수증)가 아직 확인되지 않았어요!\n체크 및 수취 후 재무팀에게 알려주시기 바랍니다. 감사합니다.';
 function proofReqMe(){return IS_SUPA&&String((ME()&&ME().email)||'').toLowerCase()==='cy.j@villagebaby.kr';}
 function proofReqEligible(r){return !!(r&&r.category!=='유류비'&&proofCheckable(r)&&r.proofStatus!=='수취완료'&&r.proofStatus!==PROOF_BULK24);}
 function proofReqMail(r){const to=String((r&&r.requesterEmail)||'').trim().toLowerCase();return /^[a-z0-9._%+-]+@villagebaby\.kr$/.test(to)&&to!=='cy.j@villagebaby.kr'?to:'';}
