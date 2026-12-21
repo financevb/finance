@@ -468,6 +468,7 @@ const ME=()=>(IS_SUPA&&SUPA_USER)?SUPA_USER:ROLE_DEF[ROLE];
 function isMine(r){if(!r)return false;const me=ME();const em=String(me.email||'').trim().toLowerCase();const rem=String(r.requesterEmail||'').trim().toLowerCase();if(em&&rem&&rem===em)return true;const nn=s=>String(s||'').replace(/\s+/g,'');return !!nn(me.name)&&nn(r.requester)===nn(me.name);}
 const canViewAll=()=>['viewer','finance','exec'].includes(ROLE);
 const canApprove=()=>['finance','exec','viewer'].includes(ROLE); // 처리(지급완료/반려/상태변경 등) = 데모 재무·데모 대표·데모 조회(admin 3인)
+const canProofCheck=()=>IS_SUPA?proofReqMe():ROLE==='finance'; // 증빙확인(확인됨·점검·증빙없음·수취완료) 처리 = 정채영(cy.j) 1인만 — 서버 트리거 fin_proof_guard와 같은 규칙
 const canReject=()=>canApprove()&&ME().name==='정채영'; // 이체 반려는 정채영만 가능
 const canDeposit=()=>canApprove()&&ME().name==='정채영'; // 입금확인·실제입금액·내용 기입도 정채영만
 const canManageAll=()=>canApprove()&&ME().name==='정채영'; // 정채영은 모든 요청 수정·삭제 가능
@@ -662,7 +663,7 @@ function renderProof(){
     h+=`<td style="white-space:nowrap">${ov?`<span class="flag warn" title="익월 10일 초과">⛔ 경과</span> <span class="t-sub num">${dls}</span>`:`<span class="t-sub num">~${fmtD(dls)}</span>`}</td>`;
     h+=`<td style="text-align:right"><span class="amt">${won(r.amount)}</span>${r.unit!=='원'?' <span class="t-sub">'+r.unit+'</span>':''}</td>`;
     h+=`<td><span class="badge ${st[1]}">${st[0]}</span></td>`;
-    h+=`<td><div class="rowact">${canApprove()?`<button class="btn btn-sm btn-primary" onclick="event.stopPropagation();markProof('${r.id}',true)">수취완료</button>`:`<button class="iconbtn" title="상세" onclick="event.stopPropagation();viewPayout('${r.id}')">${I.eye}</button>`}</div></td></tr>`;
+    h+=`<td><div class="rowact">${canProofCheck()?`<button class="btn btn-sm btn-primary" onclick="event.stopPropagation();markProof('${r.id}',true)">수취완료</button>`:`<button class="iconbtn" title="상세" onclick="event.stopPropagation();viewPayout('${r.id}')">${I.eye}</button>`}</div></td></tr>`;
   });
   h+='</tbody></table></div></div>';c.innerHTML=h;
 }
@@ -1148,6 +1149,7 @@ function sendProofReq(idStr){
 /* 증빙이 원래 없는 건(광고비 충전·카드 결제 등)을 직접 '증빙 없음'으로 바꾸기 — 사유 필수, 여러 건 한 번에 */
 const NOPROOF_REASONS=['광고비 충전','카드 결제 대금','공과금·세금 납부','수수료'];
 function markNoProofModal(ids){
+  if(!canProofCheck()){toast('증빙확인 처리는 정채영님만 할 수 있어요.','err');return;}
   const rs=ids.map(i=>DB.payout.find(x=>x.id===i)).filter(r=>r&&proofCheckable(r)&&r.proofType!=='none');
   if(!rs.length){toast('증빙 없음으로 바꿀 수 있는 건이 없어요. (3.3%·환불·취소·이미 증빙 없음인 건은 제외)','err');return;}
   const tot=rs.filter(r=>r.unit==='원').reduce((s,r)=>s+r.amount,0);
@@ -1157,6 +1159,7 @@ function markNoProofModal(ids){
     `<button class="btn btn-secondary" onclick="closeModal()">취소</button><button class="btn btn-primary" onclick="saveNoProof('${rs.map(r=>r.id).join(',')}')">증빙 없음으로 저장</button>`);
 }
 function saveNoProof(idStr){
+  if(!canProofCheck()){toast('증빙확인 처리는 정채영님만 할 수 있어요.','err');return;}
   const reason=val('np_reason');if(!reason){toast('증빙 없음 사유를 적어 주세요.','err');return;}
   const ids=idStr.split(',');
   return _guard('npm'+ids[0],'저장 중…',async()=>{
@@ -1189,12 +1192,13 @@ function saveProofDates(id){
   });
 }
 async function setProofKind(id,kind){
+  if(!canProofCheck()){toast('증빙확인 처리는 정채영님만 할 수 있어요.','err');return;}
   if(!kind)return;
   if(IS_SUPA){const {data,error}=await sb.from('fin_payouts').update({proof_type:kind,proof_none_reason:null}).eq('id',id).select('id');if(error||!data||!data.length){toast('저장 실패 — '+(error?error.message:'권한 없음'),'err');return;}await loadData();}
   else{const r=DB.payout.find(x=>x.id===id);if(r){r.proofType=kind;r.proofReason='';}}
   const o=document.getElementById('ov');if(o)o.remove();render();viewPayout(id);toast('받은 증빙을 "'+(PROOF_LABEL[kind]||kind)+'"(으)로 바꿨어요.','ok');
 }
-async function noProofCheck(id,on){return _guard('np'+id,'처리 중…',async()=>{const r=DB.payout.find(x=>x.id===id);if(!r)return;if(IS_SUPA){const {data,error}=await sb.from('fin_payouts').update(on?{proof_status:'수취완료',proof_received_at:today()}:{proof_status:'',proof_received_at:null}).eq('id',id).select('id');await loadData();render();if(error||!data||!data.length){toast('저장에 실패했어요'+(error?' — '+error.message:''),'err');return;}}else{r.proofStatus=on?'수취완료':'';r.proofReceivedAt=on?today():'';render();}toast(on?'증빙 없이 이체한 건으로 점검했어요.':'미점검으로 되돌렸어요.','ok');});}
+async function noProofCheck(id,on){if(!canProofCheck()){toast('증빙확인 처리는 정채영님만 할 수 있어요.','err');return;}return _guard('np'+id,'처리 중…',async()=>{const r=DB.payout.find(x=>x.id===id);if(!r)return;if(IS_SUPA){const {data,error}=await sb.from('fin_payouts').update(on?{proof_status:'수취완료',proof_received_at:today()}:{proof_status:'',proof_received_at:null}).eq('id',id).select('id');await loadData();render();if(error||!data||!data.length){toast('저장에 실패했어요'+(error?' — '+error.message:''),'err');return;}}else{r.proofStatus=on?'수취완료':'';r.proofReceivedAt=on?today():'';render();}toast(on?'증빙 없이 이체한 건으로 점검했어요.':'미점검으로 되돌렸어요.','ok');});}
 function proofPendingCount(){let l=visible(DB.payout,'payout').filter(isProofPending);if(PERIOD!=='all')l=l.filter(r=>inPeriod(dueOf(r)||r.applied));return l.length;}
 function renderPayout(){
   const c=document.getElementById('content');
@@ -1203,7 +1207,7 @@ function renderPayout(){
   const pend=list.filter(r=>r.status==='requested');
   let h=filterBar('payout');
   h+=payoutSumBar(list);
-  if(mineApprove&&_sel.size){const ss=list.filter(r=>_sel.has(r.id));h+=`<div class="batchbar"><span class="sel">${_sel.size}건 선택 · ${won(ss.filter(r=>r.unit==='원').reduce((s,r)=>s+r.amount,0))}원</span><button class="btn btn-sm btn-primary" onclick="batchPayout('paid')">${I.check}<span>지급완료 표시</span></button><button class="btn btn-sm btn-secondary" title="광고비 충전 등 증빙이 원래 없는 건을 '증빙 없음'으로 바꿔요" onclick="markNoProofModal([..._sel])">📭 증빙 없음 처리</button>${proofReqMe()?`<button class="btn btn-sm btn-secondary" title="선택한 건의 작성자에게 증빙을 메일로 다시 요청해요" onclick="openProofReq([..._sel])">✉ 증빙 재요청</button>`:''}${canManageAll()?`<button class="btn btn-sm btn-danger" onclick="batchDeletePayout()">${I.trash}<span>선택 삭제</span></button>`:''}<button class="btn btn-sm btn-secondary" onclick="_sel=new Set();render()">해제</button></div>`;}
+  if(mineApprove&&_sel.size){const ss=list.filter(r=>_sel.has(r.id));h+=`<div class="batchbar"><span class="sel">${_sel.size}건 선택 · ${won(ss.filter(r=>r.unit==='원').reduce((s,r)=>s+r.amount,0))}원</span><button class="btn btn-sm btn-primary" onclick="batchPayout('paid')">${I.check}<span>지급완료 표시</span></button>${canProofCheck()?`<button class="btn btn-sm btn-secondary" title="광고비 충전 등 증빙이 원래 없는 건을 '증빙 없음'으로 바꿔요" onclick="markNoProofModal([..._sel])">📭 증빙 없음 처리</button>`:''}${proofReqMe()?`<button class="btn btn-sm btn-secondary" title="선택한 건의 작성자에게 증빙을 메일로 다시 요청해요" onclick="openProofReq([..._sel])">✉ 증빙 재요청</button>`:''}${canManageAll()?`<button class="btn btn-sm btn-danger" onclick="batchDeletePayout()">${I.trash}<span>선택 삭제</span></button>`:''}<button class="btn btn-sm btn-secondary" onclick="_sel=new Set();render()">해제</button></div>`;}
   if(!list.length){h+=`<div class="card"><div class="empty">${I.empty}<div>표시할 이체 요청이 없습니다.</div></div></div>`;c.innerHTML=h;return;}
   if((_page-1)*PAGE_N>=list.length)_page=1;
   const pageList=list.slice((_page-1)*PAGE_N,_page*PAGE_N);
@@ -1233,10 +1237,10 @@ function renderPayout(){
     /* 증빙확인 — 매입 계산서가 실제 발행됐는지 건별 체크 (적격증빙 대상만) */
     let _pv;
     if(r.proofStatus===PROOF_BULK24)_pv=`<span class="tag tag-gray" title="작성일 기록이 없어 증빙 확인 불가 — 일괄 분류">${PROOF_BULK24}</span>`;
-    else if(isNoProof(r)){const _rs=escH(r.proofReason||'사유 미기재');_pv=`<span class="tag tag-warn" title="${_rs}">증빙 없음</span> `+(r.proofStatus==='수취완료'?(canApprove()?`<button class="depbtn depon" onclick="event.stopPropagation();noProofCheck('${r.id}',false)" title="클릭하면 미점검으로 되돌려요">✔ 점검됨${r.proofReceivedAt?' '+fmtD(r.proofReceivedAt):''}</button>`:'<span class="badge badge-deposit">✔ 점검됨</span>'):(canApprove()?`<button class="depbtn" onclick="event.stopPropagation();noProofCheck('${r.id}',true)" title="증빙 없이 이체된 건을 확인했으면 클릭">☐ 점검</button> ${proofReqBtn(r)}`:'<span class="t-sub">미점검</span>'));}
+    else if(isNoProof(r)){const _rs=escH(r.proofReason||'사유 미기재');_pv=`<span class="tag tag-warn" title="${_rs}">증빙 없음</span> `+(r.proofStatus==='수취완료'?(canProofCheck()?`<button class="depbtn depon" onclick="event.stopPropagation();noProofCheck('${r.id}',false)" title="클릭하면 미점검으로 되돌려요">✔ 점검됨${r.proofReceivedAt?' '+fmtD(r.proofReceivedAt):''}</button>`:'<span class="badge badge-deposit">✔ 점검됨</span>'):(canProofCheck()?`<button class="depbtn" onclick="event.stopPropagation();noProofCheck('${r.id}',true)" title="증빙 없이 이체된 건을 확인했으면 클릭">☐ 점검</button> ${proofReqBtn(r)}`:'<span class="t-sub">미점검</span>'));}
     else if(r.proofStatus!=='수취완료'&&!PROOF_ADEQ.has(r.proofType)&&!proofCheckable(r))_pv='<span class="t-sub">–</span>';
-    else if(r.proofStatus==='수취완료')_pv=canApprove()?`<button class="depbtn depon" onclick="event.stopPropagation();markProof('${r.id}',false)" title="클릭하면 미확인으로 되돌려요">✔ 확인됨${r.proofReceivedAt?' '+fmtD(r.proofReceivedAt):''}</button>`:`<span class="badge badge-deposit">✔ 확인됨</span>`;
-    else _pv=canApprove()?`<button class="depbtn" onclick="event.stopPropagation();markProof('${r.id}',true)" title="계산서 발행 확인했으면 클릭">☐ 미확인</button> <button class="depbtn" onclick="event.stopPropagation();markNoProofModal(['${r.id}'])" title="광고비 충전 등 증빙이 원래 없는 건이면 클릭">증빙없음</button> ${proofReqBtn(r)}`:'<span class="t-sub">미확인</span>';
+    else if(r.proofStatus==='수취완료')_pv=canProofCheck()?`<button class="depbtn depon" onclick="event.stopPropagation();markProof('${r.id}',false)" title="클릭하면 미확인으로 되돌려요">✔ 확인됨${r.proofReceivedAt?' '+fmtD(r.proofReceivedAt):''}</button>`:`<span class="badge badge-deposit">✔ 확인됨</span>`;
+    else _pv=canProofCheck()?`<button class="depbtn" onclick="event.stopPropagation();markProof('${r.id}',true)" title="계산서 발행 확인했으면 클릭">☐ 미확인</button> <button class="depbtn" onclick="event.stopPropagation();markNoProofModal(['${r.id}'])" title="광고비 충전 등 증빙이 원래 없는 건이면 클릭">증빙없음</button> ${proofReqBtn(r)}`:'<span class="t-sub">미확인</span>';
     h+=`<td class="mhide" style="white-space:nowrap;font-size:12px">${_pv}</td>`;
     h+=`<td>${mineApprove?`<button class="badge ${st[1]}" onclick="event.stopPropagation();openStatusMenu('${r.id}',event)" title="클릭해서 상태 변경">${st[0]}<span class="caret">▼</span></button>`:`<span class="badge ${st[1]}">${st[0]}</span>`}</td>`;
     h+='<td><div class="rowact">';
@@ -1505,7 +1509,7 @@ function proofDetailHtml(r){
     const stxt=r.proofStatus==='수취완료'?`<span class="badge badge-paid">수취완료${r.proofReceivedAt?' · '+escH(fmtD(r.proofReceivedAt)):''}</span>`:`<span class="badge ${ov?'badge-rejected':'badge-pending'}">받을 예정${ov?' · ⛔ 발행기한 경과':''}</span>`;
     const dl=proofDeadline(r.proofDate);const dls=dl?dl.getFullYear()+'-'+String(dl.getMonth()+1).padStart(2,'0')+'-'+String(dl.getDate()).padStart(2,'0'):'-';
     body=`<div class="dl"><dt>증빙 유형</dt><dd>${escH(PROOF_LABEL[r.proofType]||r.proofType)}</dd><dt>작성일자</dt><dd class="num">${proofDates(r).map(d=>escH(fmtD(d))).join(', ')||'-'}${proofDates(r).length>1?' <span class="t-sub">(합산 이체 '+proofDates(r).length+'장)</span>':''}</dd><dt>발행기한</dt><dd class="num">~${fmtD(dls)} <span class="t-sub">(익월 10일)</span></dd><dt>발행상태</dt><dd>${stxt}</dd></div>`;
-    if(canApprove())body+=`<div style="margin-top:9px"><button class="btn btn-sm btn-secondary" onclick="closeModal();openProofDates('${r.id}')">📅 합산 이체 · 증빙 날짜 여러 개</button> ${r.proofStatus==='수취완료'?`<button class="btn btn-sm btn-line" onclick="markProof('${r.id}',false)">받을예정으로 되돌리기</button>`:`<button class="btn btn-sm btn-primary" onclick="markProof('${r.id}',true)">${I.check}<span>증빙 수취완료</span></button>`}</div>`;
+    if(canProofCheck())body+=`<div style="margin-top:9px"><button class="btn btn-sm btn-secondary" onclick="closeModal();openProofDates('${r.id}')">📅 합산 이체 · 증빙 날짜 여러 개</button> ${r.proofStatus==='수취완료'?`<button class="btn btn-sm btn-line" onclick="markProof('${r.id}',false)">받을예정으로 되돌리기</button>`:`<button class="btn btn-sm btn-primary" onclick="markProof('${r.id}',true)">${I.check}<span>증빙 수취완료</span></button>`}</div>`;
   }else if(r.proofType==='none'){
     body=`<div class="dl"><dt>증빙 유형</dt><dd>증빙 없음</dd><dt>사유</dt><dd>${escH(r.proofReason||'-')}</dd></div>`;
   }else{
@@ -1514,14 +1518,15 @@ function proofDetailHtml(r){
   /* 3.3% 외 건은 증빙 유형과 상관없이 확인 버튼 */
   if(!PROOF_ADEQ.has(r.proofType)&&(proofCheckable(r)||r.proofStatus==='수취완료')){
     body+=`<div class="dl" style="margin-top:6px"><dt>증빙확인</dt><dd>${r.proofStatus==='수취완료'?`<span class="badge badge-paid">확인됨${r.proofReceivedAt?' · '+escH(fmtD(r.proofReceivedAt)):''}</span>`:'<span class="badge badge-pending">미확인</span>'}</dd></div>`;
-    if(canApprove())body+=`<div style="margin-top:9px">${r.proofStatus==='수취완료'?`<button class="btn btn-sm btn-line" onclick="markProof('${r.id}',false)">미확인으로 되돌리기</button>`:`<button class="btn btn-sm btn-primary" onclick="markProof('${r.id}',true)">${I.check}<span>증빙 수취완료</span></button>`}</div>`;
+    if(canProofCheck())body+=`<div style="margin-top:9px">${r.proofStatus==='수취완료'?`<button class="btn btn-sm btn-line" onclick="markProof('${r.id}',false)">미확인으로 되돌리기</button>`:`<button class="btn btn-sm btn-primary" onclick="markProof('${r.id}',true)">${I.check}<span>증빙 수취완료</span></button>`}</div>`;
   }
   if(proofReqMe()&&proofReqEligible(r)){const _n=proofReqCount(r.id);body+=`<div style="margin-top:9px"><button class="btn btn-sm btn-secondary" onclick="closeModal();openProofReq(['${r.id}'])">✉ 증빙 재요청 메일${_n?' ('+_n+'회 요청함)':''}</button></div>`;}
-  if(canApprove()&&r.proofType!=='none'&&proofCheckable(r)){body+=`<div class="dl" style="margin-top:8px"><dt>받은 증빙</dt><dd><select class="input" style="max-width:220px" onchange="setProofKind('${r.id}',this.value)">${PROOF_TYPES.filter(t=>t[0]!=='none').map(t=>`<option value="${t[0]}"${r.proofType===t[0]?' selected':''}>${escH(t[1])}</option>`).join('')}${r.proofType?'':'<option value="" selected>선택</option>'}</select></dd></div>`;}
+  if(canProofCheck()&&r.proofType!=='none'&&proofCheckable(r)){body+=`<div class="dl" style="margin-top:8px"><dt>받은 증빙</dt><dd><select class="input" style="max-width:220px" onchange="setProofKind('${r.id}',this.value)">${PROOF_TYPES.filter(t=>t[0]!=='none').map(t=>`<option value="${t[0]}"${r.proofType===t[0]?' selected':''}>${escH(t[1])}</option>`).join('')}${r.proofType?'':'<option value="" selected>선택</option>'}</select></dd></div>`;}
   return `<div class="hr"></div><div style="font-weight:700;font-size:13px;margin-bottom:8px">🧾 증빙</div>${body}`;
 }
 /* 수취완료: 수취일을 골라 함께 기록. 되돌리기는 바로 처리 */
 function markProof(id,received){
+  if(!canProofCheck()){toast('증빙확인 처리는 정채영님만 할 수 있어요.','err');return;}
   if(!received)return _guard('pr'+id,'되돌리는 중…',()=>_markProof(id,false));
   const r=DB.payout.find(x=>x.id===id);if(!r)return;
   modal('🧾 증빙 수취완료','',`<div class="dl"><dt>거래처</dt><dd>${escH(r.payee)}</dd><dt>금액</dt><dd><b>${won(r.amount)} ${escH(r.unit)}</b></dd><dt>작성일자</dt><dd class="num">${escH(fmtD(r.proofDate)||'-')}</dd></div>
@@ -1529,6 +1534,7 @@ function markProof(id,received){
     `<button class="btn btn-secondary" onclick="closeModal()">취소</button><button class="btn btn-primary" onclick="saveProofReceived('${id}')">수취완료</button>`);
 }
 function saveProofReceived(id){
+  if(!canProofCheck()){toast('증빙확인 처리는 정채영님만 할 수 있어요.','err');return;}
   const d=val('pr_date');
   if(!d){toast('수취일을 선택해 주세요.','err');return;}
   if(d>today()){toast('수취일은 오늘 이후로 고를 수 없어요.','err');return;}
@@ -2772,6 +2778,7 @@ async function runLedgerCompare(){
   }catch(e){out.textContent='오류: '+((e&&e.message)||e);}
 }
 async function ledgerMarkProof(){
+  if(!canProofCheck()){toast('증빙확인 처리는 정채영님만 할 수 있어요.','err');return;}
   if(!_LG)return;
   const targets=[];_LG.groups.forEach(g=>g.gp.forEach(p=>{if(p.used&&p.row&&p.row.proofStatus!=='수취완료')targets.push(p);}));
   if(!targets.length){toast('처리할 건이 없어요.','ok');return;}
