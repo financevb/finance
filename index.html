@@ -699,6 +699,7 @@ function inPeriod(d){if(PERIOD==='all')return true;if(!d)return false;const now=
 function roleScope(arr){if(IS_SUPA)return arr.slice();/* 실모드는 서버 RLS가 가시성 처리 */if(canViewAll())return arr.slice();if(ROLE==='lead')return arr.filter(r=>r.team===ME().team);return arr.filter(r=>isMine(r));}
 function visible(arr,kind){
   let list=roleScope(arr);
+  if(kind==='payout'&&current==='fx')list=list.filter(r=>isFx(r.unit)); /* '외화 이체' 메뉴 — 목록·건수·전체선택 모두 외화 건만 */
   if(PERIOD!=='all'){
     /* 이체요청·유류비는 이체희망일 기준(없으면 요청일)으로 기간 필터 */
     if(kind==='payout'||kind==='fuel')list=list.filter(r=>inPeriod(dueOf(r)||r.applied));
@@ -746,7 +747,8 @@ function filterBar(kind){
 /* ===================== 라우터 ===================== */
 const PAGES={
   dashboard:{t:'대시보드',d:'팀별 이체·발행 현황과 이상거래를 한눈에 봅니다. (카드·항목 클릭 시 해당 목록으로 이동)',render:renderDashboard},
-  payout:{t:'이체 요청',d:'이체가 필요한 건을 신청·처리합니다. (유류비는 별도 탭)',render:renderPayout},
+  payout:{t:'이체 요청',d:'이체가 필요한 건을 신청·처리합니다. (유류비는 별도 탭)',render:()=>renderPayout()},
+  fx:{t:'외화 이체',d:'해외 거래처 외화 송금을 신청하고, 인보이스와 이체증을 함께 관리합니다. (이체 요청 목록에도 같이 보여요)',render:()=>renderPayout(true)},
   fuel:{t:'유류비 / 출장비',d:'본인 계좌로 정산되는 유류비·출장비 신청 목록이에요.',render:renderFuel},
   expense:{t:'지출결의',d:'이미 나간 지출(공용 법인카드·현금·사비)을 사후에 결의하고 증빙을 남깁니다. 기명 법인카드는 "기명 법카 신고" 탭에서 등록해주세요.',render:renderExpense},
   cardreport:{t:'기명 법카 사용 신고',get d(){return '개인 명의로 발급된 법인카드(기명 법카)의 사용 내역을 신고하는 곳이에요. 등록하시면 '+CARD_REPORT_TO+'님께 별도로 전달됩니다.';},render:renderCardReport},
@@ -760,6 +762,7 @@ const PAGES={
 const NAV=[
   ['invoice','세금계산서 발행','m_doc','일반'],
   ['payout','이체 요청','m_money','일반'],
+  ['fx','외화 이체','m_money','일반','외화'],
   ['fuel','유류비 신청','car','일반'],
   ['expense','지출결의','m_expense','일반','결의'],
   ['cardreport','기명 법카 신고','m_card','일반','법카'],
@@ -785,6 +788,7 @@ const FIN_LINKS=[
 const NAV_EMO={
   invoice:'<svg viewBox="0 0 24 24"><rect x="4" y="2.5" width="16" height="19" rx="3.5" fill="#03B26C"/><rect x="7.5" y="7" width="9" height="1.9" rx=".95" fill="#fff"/><rect x="7.5" y="11" width="9" height="1.9" rx=".95" fill="#fff"/><rect x="7.5" y="15" width="5.5" height="1.9" rx=".95" fill="#fff"/></svg>',
   payout:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="#00C471"/><text x="12" y="15.8" text-anchor="middle" font-size="11.5" font-weight="800" fill="#fff">w</text></svg>',
+  fx:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="#03B26C"/><text x="12" y="16.3" text-anchor="middle" font-size="12.5" font-weight="800" fill="#fff">$</text></svg>',
   cardreport:'<svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14.5" rx="3" fill="#03B26C"/><rect x="2.5" y="8.4" width="19" height="3.1" fill="#02925A"/><rect x="6" y="14.8" width="6" height="1.9" rx=".95" fill="#fff"/></svg>',
   expense:'<svg viewBox="0 0 24 24"><g fill="#00C471"><rect x="10.55" y="2.8" width="2.9" height="18.4" rx="1.45"/><rect x="10.55" y="2.8" width="2.9" height="18.4" rx="1.45" transform="rotate(60 12 12)"/><rect x="10.55" y="2.8" width="2.9" height="18.4" rx="1.45" transform="rotate(120 12 12)"/></g></svg>',
   vendors:'<svg viewBox="0 0 24 24"><rect x="5" y="2.8" width="14" height="18.4" rx="2.8" fill="#03B26C"/><g fill="#fff"><rect x="8" y="6.3" width="3" height="3" rx=".9"/><rect x="13" y="6.3" width="3" height="3" rx=".9"/><rect x="8" y="11.2" width="3" height="3" rx=".9"/><rect x="13" y="11.2" width="3" height="3" rx=".9"/><rect x="10.4" y="16.4" width="3.2" height="4.8" rx=".9"/></g></svg>',
@@ -802,6 +806,7 @@ function buildNav(){
     if(grp!==curGroup){curGroup=grp;h+=`<div class="nav-label">${grp==='관리자'?'관리자 전용':'재무 업무'}</div>`;}
     let dot='';
     if(canApprove()&&k==='payout'){const c=DB.payout.filter(r=>r.status==='requested'&&r.category!=='유류비').length;if(c)dot=`<span class="dot">${c}</span>`;}
+    if(canApprove()&&k==='fx'){const c=DB.payout.filter(r=>r.status==='requested'&&isFx(r.unit)).length;if(c)dot=`<span class="dot">${c}</span>`;}
     if(canApprove()&&k==='fuel'){const c=DB.payout.filter(r=>r.status==='requested'&&r.category==='유류비').length;if(c)dot=`<span class="dot">${c}</span>`;}
     if(canApprove()&&k==='invoice'){const c=DB.invoice.filter(r=>r.status==='requested').length;if(c)dot=`<span class="dot">${c}</span>`;}
     if(canViewAll()&&k==='proof'){const c=DB.payout.filter(r=>r.status==='paid'&&proofOverdue(r)).length;if(c)dot=`<span class="dot">${c}</span>`;}
@@ -825,7 +830,8 @@ function render(){
   const p=PAGES[current];
   document.getElementById('pgTitle').textContent=p.t;document.getElementById('pgDesc').textContent=p.d;
   let act='';
-  if(current==='payout')act=`${canManageAll()?`<button class="btn btn-line" onclick="openLedgerCompare()">📒 매입 대조</button>`:''}<button class="btn btn-line" onclick="openWHForm()">3.3% 지급</button><button class="btn btn-line" onclick="openFXForm()">외화 지급</button><button class="btn btn-line" onclick="openBulkForm()">일괄</button><button class="btn btn-primary" onclick="openPayoutForm()">${I.plus}<span>새 이체 요청</span></button>`;
+  if(current==='payout')act=`${canManageAll()?`<button class="btn btn-line" onclick="openLedgerCompare()">📒 매입 대조</button>`:''}<button class="btn btn-line" onclick="openWHForm()">3.3% 지급</button><button class="btn btn-line" onclick="openFXForm()">외화 이체</button><button class="btn btn-line" onclick="openBulkForm()">일괄</button><button class="btn btn-primary" onclick="openPayoutForm()">${I.plus}<span>새 이체 요청</span></button>`;
+  if(current==='fx')act=`<button class="btn btn-primary" onclick="openFXForm()">${I.plus}<span>외화 이체 요청</span></button>`;
   if(current==='fuel')act=`<button class="btn btn-primary" onclick="openFuelForm()">${I.car}<span>유류비 신청</span></button>`;
   if(current==='expense')act=`<button class="btn btn-primary" onclick="openExpenseForm()">${I.plus}<span>지출결의 등록</span></button>`;
   if(current==='cardreport')act=`<button class="btn btn-line btn-sm" onclick="openCardBulkForm()">📥 일괄</button><button class="btn btn-primary" onclick="openCardForm()">${I.plus}<span>기명 법카 신고</span></button>`;
@@ -1200,22 +1206,22 @@ async function setProofKind(id,kind){
 }
 async function noProofCheck(id,on){if(!canProofCheck()){toast('증빙확인 처리는 정채영님만 할 수 있어요.','err');return;}return _guard('np'+id,'처리 중…',async()=>{const r=DB.payout.find(x=>x.id===id);if(!r)return;if(IS_SUPA){const {data,error}=await sb.from('fin_payouts').update(on?{proof_status:'수취완료',proof_received_at:today()}:{proof_status:'',proof_received_at:null}).eq('id',id).select('id');await loadData();render();if(error||!data||!data.length){toast('저장에 실패했어요'+(error?' — '+error.message:''),'err');return;}}else{r.proofStatus=on?'수취완료':'';r.proofReceivedAt=on?today():'';render();}toast(on?'증빙 없이 이체한 건으로 점검했어요.':'미점검으로 되돌렸어요.','ok');});}
 function proofPendingCount(){let l=visible(DB.payout,'payout').filter(isProofPending);if(PERIOD!=='all')l=l.filter(r=>inPeriod(dueOf(r)||r.applied));return l.length;}
-function renderPayout(){
+function renderPayout(fx){
   const c=document.getElementById('content');
   let list=applySort(visible(DB.payout,'payout').filter(r=>r.category!=='유류비'),'payout');
   const mineApprove=canApprove();
   const pend=list.filter(r=>r.status==='requested');
   let h=filterBar('payout');
-  h+=payoutSumBar(list);
+  h+=fx?fxSumBar(list):payoutSumBar(list);
   if(mineApprove&&_sel.size){const ss=list.filter(r=>_sel.has(r.id));h+=`<div class="batchbar"><span class="sel">${_sel.size}건 선택 · ${won(ss.filter(r=>r.unit==='원').reduce((s,r)=>s+r.amount,0))}원</span><button class="btn btn-sm btn-primary" onclick="batchPayout('paid')">${I.check}<span>지급완료 표시</span></button>${canProofCheck()?`<button class="btn btn-sm btn-secondary" title="광고비 충전 등 증빙이 원래 없는 건을 '증빙 없음'으로 바꿔요" onclick="markNoProofModal([..._sel])">📭 증빙 없음 처리</button>`:''}${proofReqMe()?`<button class="btn btn-sm btn-secondary" title="선택한 건의 작성자에게 증빙을 메일로 다시 요청해요" onclick="openProofReq([..._sel])">✉ 증빙 재요청</button>`:''}${canManageAll()?`<button class="btn btn-sm btn-danger" onclick="batchDeletePayout()">${I.trash}<span>선택 삭제</span></button>`:''}<button class="btn btn-sm btn-secondary" onclick="_sel=new Set();render()">해제</button></div>`;}
   if(!list.length){h+=`<div class="card"><div class="empty">${I.empty}<div>표시할 이체 요청이 없습니다.</div></div></div>`;c.innerHTML=h;return;}
   if((_page-1)*PAGE_N>=list.length)_page=1;
   const pageList=list.slice((_page-1)*PAGE_N,_page*PAGE_N);
   const rowStart=(_page-1)*PAGE_N;
-  h+='<div class="card"><div class="table-wrap"><table class="cardtbl invtbl rsz-payout"><thead><tr>';
+  h+='<div class="card"><div class="table-wrap"><table class="cardtbl invtbl rsz-'+(fx?'fx':'payout')+'"><thead><tr>';
   h+=`<th class="mhide">#</th>`;
   if(mineApprove)h+=`<th class="mhide"><input type="checkbox" class="cbx" ${list.every(r=>_sel.has(r.id))?'checked':''} onclick="toggleAll('payout')"></th>`;
-  h+=`<th class="sortable mhide" onclick="setSort('payout','date')">이체요청일${sortIcon('payout','date')}</th><th class="sortable mhide" onclick="setSort('payout','due')">이체희망일${sortIcon('payout','due')}</th><th class="mhide">신청인</th><th class="mhide">팀</th><th class="sortable" onclick="setSort('payout','name')">거래처${sortIcon('payout','name')}</th><th class="mhide">적요</th><th class="mhide">분류</th><th class="mhide">은행</th><th class="mhide">계좌번호</th><th class="sortable" onclick="setSort('payout','amount')">금액${sortIcon('payout','amount')}</th><th class="mhide">이상·고액</th><th class="mhide">증빙/비고</th><th class="mhide">증빙확인</th><th>상태</th><th></th></tr></thead><tbody>`;
+  h+=`<th class="sortable mhide" onclick="setSort('payout','date')">이체요청일${sortIcon('payout','date')}</th><th class="sortable mhide" onclick="setSort('payout','due')">이체희망일${sortIcon('payout','due')}</th><th class="mhide">신청인</th><th class="mhide">팀</th><th class="sortable" onclick="setSort('payout','name')">거래처${sortIcon('payout','name')}</th><th class="mhide">적요</th><th class="mhide">분류</th><th class="mhide">은행</th><th class="mhide">계좌번호</th><th class="sortable" onclick="setSort('payout','amount')">금액${sortIcon('payout','amount')}</th><th class="mhide">이상·고액</th><th class="mhide">${fx?'인보이스':'증빙/비고'}</th>${fx?'<th class="mhide">이체증</th>':''}<th class="mhide">증빙확인</th><th>상태</th><th></th></tr></thead><tbody>`;
   pageList.forEach((r,_i)=>{
     const st=PSTATUS[r.status]||['?',''];const flags=r.status==='requested'?scanPayout(r):[];
     h+=`<tr class="rowclk" onclick="viewPayout('${r.id}')">`;
@@ -1226,7 +1232,7 @@ function renderPayout(){
     h+=`<td class="num mhide" style="white-space:nowrap;font-size:12px">${_due?escH(fmtD(_due)):'<span class="t-sub">–</span>'}</td>`;
     h+=`<td class="mhide nmcell">${r.requester?nameWrap(r.requester):'<span class="t-sub">-</span>'}</td>`;
     h+=`<td class="mhide">${escH(normalizeTeam(r.team)||'-')}</td>`;
-    h+=`<td style="text-align:left;white-space:nowrap"><span class="t-name">${escH(r.payee)}</span> ${r.category==='유류비'?'<span class="tag tag-fuel">유류비</span>':''}</td>`;
+    h+=`<td style="text-align:left;white-space:nowrap"><span class="t-name">${escH(r.payee)}</span> ${r.category==='유류비'?'<span class="tag tag-fuel">유류비</span>':''}${!fx&&isFx(r.unit)?'<span class="tag tag-blue">외화</span>':''}</td>`;
     h+=`<td class="mhide" style="text-align:left;white-space:nowrap" title="${escH(purposeText(r))}">${escH(purposeText(r)||'-')}</td>`;
     h+=`<td class="mhide"><span class="tag tag-gray">${escH(r.category||'-')}</span></td>`;
     h+=`<td class="mhide" style="white-space:nowrap">${escH(r.bank||'-')}</td>`;
@@ -1234,6 +1240,7 @@ function renderPayout(){
     h+=`<td style="text-align:right"><span class="amt">${won(r.amount)}</span>${r.unit!=='원'?' <span class="t-sub">'+r.unit+'</span>':''}</td>`;
     h+=`<td class="mhide" style="max-width:175px;white-space:normal">${flags.length?`<span class="flagwrap" onclick="event.stopPropagation();anomalyDetail('${r.id}')" title="클릭하면 감지 근거 보기">${flags.map(flagHtml).join('')}</span>`:''}${isBig(r)?(flags.length?' ':'')+'<span class="tag tag-blue">🔺 고액</span>':(flags.length?'':'<span class="t-sub">–</span>')}</td>`;
     h+=`<td class="mhide" style="white-space:nowrap">${r.evidence?`<a href="${escH(r.evidence)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--billy-blue);text-decoration:underline;font-size:12px;white-space:nowrap">📎 링크 ↗</a>`:'<span class="t-sub">–</span>'}</td>`;
+    if(fx)h+=`<td class="mhide" style="white-space:nowrap;font-size:12px">${fxReceiptCell(r)}</td>`;
     /* 증빙확인 — 매입 계산서가 실제 발행됐는지 건별 체크 (적격증빙 대상만) */
     let _pv;
     if(r.proofStatus===PROOF_BULK24)_pv=`<span class="tag tag-gray" title="작성일 기록이 없어 증빙 확인 불가 — 일괄 분류">${PROOF_BULK24}</span>`;
@@ -1251,7 +1258,7 @@ function renderPayout(){
   });
   h+='</tbody></table></div></div>'+pagerHtml(list.length);
   c.innerHTML=h;
-  initColResize('payout');
+  initColResize(fx?'fx':'payout');
 }
 /* 이체 희망일 변경 시 증빙 작성일자 자동 동기화 (작성일자를 직접 고친 경우엔 유지) */
 function syncProofDate(v){const p=document.getElementById('f_proofdate');if(p&&v&&!p.dataset.manual)p.value=v;}
@@ -1443,13 +1450,13 @@ function viewPayout(id){
   const cp=v=>v?`<button class="iconbtn" title="복사" data-v="${escH(String(v))}" onclick="_cp(this)" style="margin-left:4px;vertical-align:-2px">📋</button>`:'';
   const editBtn=(canEditPayout(r)?`<button class="btn btn-line btn-sm" onclick="closeModal();editPayout('${id}')"><span>수정</span></button>`:'')+(canDeletePayout(r)?`<button class="btn btn-danger btn-sm" onclick="closeModal();deletePayout('${id}')"><span>삭제</span></button>`:'');
   let foot=`${editBtn}<button class="btn btn-line btn-sm" onclick="closeModal();clonePayout('${id}')">${I.copy}<span>복제</span></button><button class="btn btn-secondary" onclick="closeModal()">닫기</button>`;
-  if(canApprove()&&r.status==='requested')foot=`${editBtn}${canReject()?`<button class="btn btn-danger" onclick="decidePayout('${id}','rejected')">반려</button>`:''}<button class="btn btn-primary" onclick="decidePayout('${id}','paid')">지급완료</button>`;
+  if(canApprove()&&r.status==='requested')foot=`${editBtn}${canReject()?`<button class="btn btn-danger" onclick="decidePayout('${id}','rejected')">반려</button>`:''}<button class="btn btn-primary" onclick="${canFxReceipt(r)?`openFxReceipt('${id}')`:`decidePayout('${id}','paid')`}">지급완료</button>`;
   const fuel=r.fuel?`<div class="hr"></div><div style="font-weight:700;font-size:13px;margin-bottom:8px">🚗 유류비/출장 정보</div><div class="dl"><dt>경로</dt><dd>${escH(r.fuel.from)} → ${escH(r.fuel.to)} ${r.fuel.roundTrip?'(왕복)':''}</dd><dt>목적</dt><dd>${escH(r.fuel.visit||'')}</dd><dt>거리</dt><dd>${escH(r.fuel.km||'-')} km</dd><dt>차량</dt><dd>${escH(r.fuel.carNo||'-')}</dd></div>`:'';
   const wh=r.wh?`<div class="hr"></div><div style="font-weight:700;font-size:13px;margin-bottom:8px">🧾 원천징수</div><div class="dl"><dt>지급총액</dt><dd>${won(r.wh.gross)}원</dd><dt>원천징수</dt><dd>${won(r.wh.tax)}원 (${escH(r.wh.type)})</dd><dt>실지급액</dt><dd><b>${won(r.wh.net)}원</b></dd><dt>소득신고 성함</dt><dd>${escH(r.wh.taxName||'-')}</dd><dt>주민등록번호</dt><dd>${whRrn(r.wh.rrn)}</dd></div>`:'';
   const proof=proofDetailHtml(r);
   /* 증빙 링크는 증빙 유형과 상관없이 항상 보여주고, 신청인 본인(과 재무 담당자)은 지급완료 뒤에도 추가·변경할 수 있다 */
   const canEv=(isMine(r)||canManageAll())&&(r.status==='requested'||r.status==='paid');
-  const evRow=`<dt>증빙 링크</dt><dd>${r.evidence?`<a href="${escH(r.evidence)}" target="_blank" rel="noopener" style="color:var(--billy-blue);text-decoration:underline">Dropbox 링크 ↗</a>`:'<span class="t-sub">없음</span>'}${canEv?` <button class="btn btn-line btn-sm" style="margin-left:8px" onclick="openEvidenceEdit('${id}')">${r.evidence?'변경':'링크 추가'}</button>`:''}</dd>`;
+  const evRow=`<dt>${isFx(r.unit)?'인보이스 (증빙)':'증빙 링크'}</dt><dd>${r.evidence?`<a href="${escH(r.evidence)}" target="_blank" rel="noopener" style="color:var(--billy-blue);text-decoration:underline">Dropbox 링크 ↗</a>`:'<span class="t-sub">없음</span>'}${canEv?` <button class="btn btn-line btn-sm" style="margin-left:8px" onclick="openEvidenceEdit('${id}')">${r.evidence?'변경':'링크 추가'}</button>`:''}</dd>`;
   modal('이체 요청 상세','',(flags.length?'<div style="margin-bottom:12px">'+flags.map(flagHtml).join('')+'</div>':'')+`<div class="dl">
     <dt>상태</dt><dd><span class="badge ${st[1]}">${st[0]}</span></dd>
     <dt>거래처/예금주</dt><dd>${escH(r.payee)}${cp(r.payee)} ${r.category==='유류비'?'<span class="tag tag-fuel">유류비</span>':''}</dd>
@@ -1461,7 +1468,7 @@ function viewPayout(id){
     <dt>팀</dt><dd>${escH(normalizeTeam(r.team)||'-')}</dd>
     <dt>이체요청일</dt><dd class="num">${escH(fmtD(r.appliedTs||r.applied)||'-')}</dd>
     <dt>이체희망일</dt><dd class="num">${escH(fmtD(dueOf(r))||'-')}</dd>
-    ${evRow}
+    ${evRow}${fxReceiptRow(r)}
     <dt>고액 이체건</dt><dd>${isBig(r)?'🔺 1천만+ (고액)':'해당 없음'}</dd>
     ${r.paidAt?`<dt>지급완료</dt><dd>${escH(fmtD(r.paidAt))}${r.payConfirmAmt?' · 입금액 <b>'+won(r.payConfirmAmt)+'원</b>':''}</dd>`:''}
   </div>${proof}${fuel}${wh}${memoHtml(r)}`,foot);
@@ -1977,7 +1984,7 @@ function openFXForm(_ok){
   const cats=CATEGORIES.filter(x=>x!=='유류비').map(x=>`<option ${x==='물품대금'?'selected':''}>${x}</option>`).join('');
   _fxP=fxPayees();
   const chips=_fxP.length?`<div class="form-row"><label>자주 보내는 거래처<span class="hint">누르면 이름·은행·SWIFT·선적지가 채워져요</span></label><div style="display:flex;flex-wrap:wrap;gap:6px">${_fxP.map((o,i)=>`<button type="button" class="btn btn-sm btn-line" onclick="fxPick(${i})" title="${escH(o.name)}">${escH(o.name.length>26?o.name.slice(0,26)+'…':o.name)} <span class="t-sub">${o.n}건</span></button>`).join('')}</div></div>`:'';
-  modal('외화 지급 신청','wide',`<div class="policy" style="background:var(--billy-blue-50);border-color:var(--billy-blue-100)"><b style="color:var(--billy-blue)">💱 해외 거래처 외화 송금</b> — 금액은 <b>소수점 둘째 자리</b>까지 입력할 수 있어요. 외화는 은행 승인 후 이체돼요. 수입 물품대금이면 <b>선적지·하적지</b>도 적어주세요.</div>
+  modal('외화 이체 요청','wide',`<div class="policy" style="background:var(--billy-blue-50);border-color:var(--billy-blue-100)"><b style="color:var(--billy-blue)">💱 해외 거래처 외화 송금</b> — 금액은 <b>소수점 둘째 자리</b>까지 입력할 수 있어요. 외화는 은행 승인 후 이체돼요. 수입 물품대금이면 <b>선적지·하적지</b>도 적어주세요.</div>
     ${chips}
     <div class="form-row"><label>수취인 (Beneficiary) <span class="req">*</span><span class="hint">영문 이름 그대로</span></label><input class="input" id="x_name" placeholder="예: NINGBO AOZEN BABY PRODUCT" autocomplete="off"></div>
     <div class="f2"><div class="form-row"><label>수취 은행명 <span class="req">*</span></label><input class="input" id="x_bank" placeholder="예: BANK OF CHINA NINGBO BRANCH"></div><div class="form-row"><label>SWIFT 코드<span class="hint">있으면 입력</span></label><input class="input num" id="x_swift" placeholder="8 또는 11자리" maxlength="11" oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,'')"></div></div>
@@ -1986,7 +1993,7 @@ function openFXForm(_ok){
     <div class="f2"><div class="form-row"><label>이체 희망일 <span class="req">*</span><span class="hint">실제 이체가 필요한 날</span></label><input class="input" type="date" id="x_duedate" value="${today()}"></div><div class="form-row"><label>분류</label><select class="input" id="x_cat">${cats}</select></div></div>
     <div class="f2"><div class="form-row"><label>선적지<span class="hint">수입 물품대금이면 필수</span></label><input class="input" id="x_ship" placeholder="예: 중국 닝보 (NINGBO, CHINA)"></div><div class="form-row"><label>하적지<span class="hint">수입 물품대금이면 필수</span></label><input class="input" id="x_dest" placeholder="예: 대한민국 인천 (INCHEON, KOREA)"></div></div>
     <div class="form-row"><label>적요/메모</label><input class="input" id="x_memo" placeholder="예: 8월 생산대금 / PI No."></div>
-    <div class="form-row"><label>증빙 링크 (PI·Invoice, Dropbox)<span class="hint">있으면 입력</span></label><input class="input" id="x_ev" placeholder="https://www.dropbox.com/..."></div>
+    <div class="form-row"><label>인보이스 링크 (PI·Invoice, Dropbox)<span class="hint">나중에 상세 화면에서 추가할 수도 있어요</span></label><input class="input" id="x_ev" placeholder="https://www.dropbox.com/..."></div>
   `,`<button class="btn btn-secondary" onclick="closeModal()">취소</button><button class="btn btn-primary" onclick="submitFX()">신청</button>`);
 }
 function submitFX(){
@@ -1996,6 +2003,7 @@ function submitFX(){
   if(swift&&!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(swift)){toast('SWIFT 코드는 영문·숫자 8자리 또는 11자리예요.','err');return;}
   if(isLockedMonth(today())){toast(today().slice(0,7)+'은 마감되어 신청할 수 없어요.','err');return;}
   const due=val('x_duedate'),ship=val('x_ship'),dest=val('x_dest'),ev=val('x_ev');
+  if(ev&&!/^https?:\/\//i.test(ev)){toast('인보이스 링크는 http:// 또는 https:// 로 시작해야 해요.','err');return;}
   if(!due){toast('이체 희망일을 선택해 주세요.','err');return;}
   if(val('x_cat')==='물품대금'&&(!ship||!dest)&&!confirm('물품대금인데 선적지·하적지가 비어 있어요. 이대로 신청할까요?'))return;
   const tags=[];if(swift)tags.push('SWIFT '+swift);if(ship)tags.push('선적지 '+ship);if(dest)tags.push('하적지 '+dest);
@@ -2003,7 +2011,53 @@ function submitFX(){
   purpose='[희망 '+due+'] '+purpose;
   const r={id:uid('p'),requester:ME().name,team:ME().team,payee:name,bank,account:acc,amount:amt,unit,category:val('x_cat'),purpose,evidence:ev,proofType:ev?'명세서':'none',proofDate:'',proofStatus:'',proofReason:ev?'':'해외송금 (외화 지급)',hasTax:false,status:'requested',applied:today(),paidAt:''};
   r.approver=approverFor(r.requester,amt);
-  sv('fin_submit_payout',{p:payoutPayload(r,0)},()=>{DB.payout.unshift(r);}).then(()=>{closeModal();current='payout';render();toast('외화 지급 신청 등록 ('+won(amt)+' '+unit+').','ok');});
+  sv('fin_submit_payout',{p:payoutPayload(r,0)},()=>{DB.payout.unshift(r);}).then(()=>{closeModal();current='fx';render();toast('외화 이체 요청 등록 ('+won(amt)+' '+unit+').','ok');});
+}
+/* 외화 이체증 — 재무 담당자(정채영)가 실제 송금 후 등록. 서버 전용 칸이 없어 evidence_url의 #D{json} 안 rc:{u:링크,a:등록자,t:시각}으로 저장 */
+function fxReceipt(r){return (r&&r._ex&&r._ex.rc&&r._ex.rc.u)?r._ex.rc:null;}
+function canFxReceipt(r){return !!r&&isFx(r.unit)&&canManageAll()&&(r.status==='requested'||r.status==='paid');}
+function fxReceiptLink(rc){return `<a href="${escH(rc.u)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--billy-blue);text-decoration:underline;white-space:nowrap">📄 이체증 ↗</a>`;}
+function fxReceiptCell(r){const rc=fxReceipt(r);if(rc)return fxReceiptLink(rc);return canFxReceipt(r)?`<button class="depbtn" onclick="event.stopPropagation();openFxReceipt('${r.id}')">＋ 등록</button>`:'<span class="t-sub">–</span>';}
+function fxReceiptRow(r){
+  if(!isFx(r.unit))return '';
+  const rc=fxReceipt(r);
+  return `<dt>이체증</dt><dd>${rc?fxReceiptLink(rc)+` <span class="t-sub">${escH(rc.a||'')} · ${escH(fmtD(rc.t)||'')}</span>`:'<span class="t-sub">아직 없음</span>'}${canFxReceipt(r)?` <button class="btn btn-line btn-sm" style="margin-left:8px" onclick="openFxReceipt('${r.id}')">${rc?'변경':'이체증 등록'}</button>`:''}</dd>`;
+}
+function openFxReceipt(id){
+  const r=DB.payout.find(x=>x.id===id);if(!canFxReceipt(r))return;
+  const rc=fxReceipt(r),wait=r.status==='requested';
+  modal(wait?'외화 이체 완료':'이체증 '+(rc?'변경':'등록'),'',`<div class="dl" style="margin-bottom:14px"><dt>수취인</dt><dd>${escH(r.payee)}</dd><dt>은행·계좌</dt><dd>${escH(r.bank)} ${escH(r.account)}</dd><dt>금액</dt><dd><b>${won(r.amount)} ${escH(r.unit)}</b></dd><dt>인보이스</dt><dd>${r.evidence?`<a href="${escH(r.evidence)}" target="_blank" rel="noopener" style="color:var(--billy-blue);text-decoration:underline">Dropbox 링크 ↗</a>`:'<span class="t-sub">없음</span>'}</dd></div>
+    <div class="form-row"><label>이체증 링크 (Dropbox)<span class="hint">은행에서 받은 외화 송금 확인증</span></label><input class="input" id="rc_url" value="${escH(rc?rc.u:'')}" placeholder="https://www.dropbox.com/..." onkeydown="if(event.key==='Enter')saveFxReceipt('${id}')"></div>
+    ${wait?'<div class="t-sub">저장하면 지급완료로 바뀌고 신청인에게 완료 메일이 가요. 이체증은 비워 두고 나중에 등록해도 돼요.</div>':''}`,
+    `<button class="btn btn-secondary" onclick="viewPayout('${id}')">취소</button><button class="btn btn-primary" onclick="saveFxReceipt('${id}')">${wait?'지급완료':'저장'}</button>`);
+  const el=document.getElementById('rc_url');if(el)el.focus();
+}
+function saveFxReceipt(id){
+  const r=DB.payout.find(x=>x.id===id);if(!canFxReceipt(r))return;
+  const u=val('rc_url'),old=(fxReceipt(r)||{}).u||'',wait=r.status==='requested';
+  if(u&&(!/^https?:\/\//i.test(u)||/[\s{}]/.test(u))){toast('이체증 링크는 http:// 또는 https:// 로 시작하는 주소여야 해요.','err');return;}
+  return _guard('p'+id,wait?'지급완료 처리 중…':'저장 중…',async()=>{
+    if(u!==old){
+      const rc=u?{u,a:ME().name,t:fmtTs(new Date().toISOString()).slice(0,16)}:null;
+      try{if(IS_SUPA)await _payExWrite(id,j=>{j.rc=rc;});else r._ex=Object.assign({},r._ex,{rc});}
+      catch(e){toast('이체증 저장 실패 — '+(e.message||e),'err');return;} /* 이체증이 저장되지 않으면 지급완료로도 바꾸지 않음 */
+    }
+    if(wait){await _decidePayout(id,'paid');return;}
+    if(IS_SUPA)await loadData();
+    render();viewPayout(id);toast(u?'이체증을 저장했어요.':'이체증을 비웠어요.','ok');
+  });
+}
+function fxSumBar(list){
+  const sum=a=>{const m={};a.forEach(r=>{m[r.unit]=(m[r.unit]||0)+r.amount;});return Object.keys(m).map(k=>won(Math.round(m[k]*100)/100)+' '+escH(k)).join(' · ')||'0';};
+  const live=list.filter(r=>r.status!=='canceled'&&r.status!=='rejected');
+  const pend=DB.payout.filter(r=>r.status==='requested'&&isFx(r.unit));
+  const noRc=live.filter(r=>r.status==='paid'&&!fxReceipt(r)).length;
+  return `<div class="statrow">
+    <div class="stat"><span class="sl">표시 기간 외화 합계</span><span class="sv">${sum(live)}<small>${live.length}건</small></span></div>
+    <div class="stat o" onclick="togglePendingFilter()" style="cursor:pointer" title="클릭하면 미지급 건만 표시"><span class="sl">${_pendOnly()?'미지급 대기만 표시 중 — 클릭해서 해제':'미지급 대기 (전체) 👆'}</span><span class="sv">${sum(pend)}<small>${pend.length}건</small></span></div>
+    <div class="stat b"><span class="sl">이체증 없는 지급완료</span><span class="sv">${noRc}건</span></div>
+    <div class="statx"><button class="btn btn-line" onclick="exportPayoutList()">${I.download}<span>엑셀 다운로드</span></button></div>
+  </div>`;
 }
 /* ===================== 이체 일괄 입력(엑셀 붙여넣기) ===================== */
 function openBulkForm(_ok){
@@ -2360,7 +2414,8 @@ function renderInvoice(){
 /* 표 열 너비 드래그 조절 (공용) — localStorage 저장, 열 제목 기준 */
 const COLW_DEF={
   invoice:{'#':42,'_cb':36,'요청일':92,'요청자':70,'팀':64,'상호':160,'사업자번호':104,'이메일':170,'작성일':92,'품목명':200,'유형':54,'공급가액':94,'부가세액':88,'합계':100,'실제입금액':96,'내용':130,'발급일':88,'상태':92,'입금확인':106},
-  payout:{'#':42,'_cb':36,'이체요청일':138,'이체희망일':96,'신청인':70,'팀':62,'거래처':150,'적요':210,'분류':96,'은행':86,'계좌번호':128,'금액':100,'이상·고액':96,'증빙/비고':82,'증빙확인':120,'상태':100}
+  payout:{'#':42,'_cb':36,'이체요청일':138,'이체희망일':96,'신청인':70,'팀':62,'거래처':150,'적요':210,'분류':96,'은행':86,'계좌번호':128,'금액':100,'이상·고액':96,'증빙/비고':82,'증빙확인':120,'상태':100},
+  fx:{'#':42,'_cb':36,'이체요청일':138,'이체희망일':96,'신청인':70,'팀':62,'거래처':190,'적요':210,'분류':96,'은행':120,'계좌번호':128,'금액':120,'이상·고액':96,'인보이스':82,'이체증':90,'증빙확인':120,'상태':100}
 };
 function initColResize(key){
   const tbl=document.querySelector('#content table.rsz-'+key);if(!tbl||tbl._rszDone)return;tbl._rszDone=true;
